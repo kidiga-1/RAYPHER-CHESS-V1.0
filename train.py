@@ -6,6 +6,7 @@ is what plays 0-ply chess; total val_loss is polluted by policy-head overfitting
 """
 
 import argparse
+from dataclasses import replace
 import math
 import os
 from pathlib import Path
@@ -156,7 +157,6 @@ def main() -> None:
 
     base_cfg = TIER_CONFIGS[args.tier]
     if args.pure_blue:
-        from dataclasses import replace
         cfg = replace(
             base_cfg,
             use_green_head=False,
@@ -182,7 +182,6 @@ def main() -> None:
         w_bc = 0.35
         fixed_mtp = 0.10
     elif args.v1_2_final:
-        from dataclasses import replace
         cfg = replace(
             base_cfg,
             use_green_head=True,
