@@ -1,0 +1,103 @@
+{
+  "version": "1.0",
+  "truncation": null,
+  "padding": null,
+  "added_tokens": [],
+  "normalizer": {
+    "type": "Sequence",
+    "normalizers": [
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "/"
+        },
+        "content": ""
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "8"
+        },
+        "content": "........"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "7"
+        },
+        "content": "......."
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "6"
+        },
+        "content": "......"
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "5"
+        },
+        "content": "....."
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "4"
+        },
+        "content": "...."
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "3"
+        },
+        "content": "..."
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "2"
+        },
+        "content": ".."
+      },
+      {
+        "type": "Replace",
+        "pattern": {
+          "String": "1"
+        },
+        "content": "."
+      }
+    ]
+  },
+  "pre_tokenizer": {
+    "type": "Split",
+    "pattern": {
+      "String": ""
+    },
+    "behavior": "Isolated",
+    "invert": false
+  },
+  "post_processor": null,
+  "decoder": null,
+  "model": {
+    "type": "WordLevel",
+    "vocab": {
+      ".": 0,
+      "P": 1,
+      "N": 2,
+      "B": 3,
+      "R": 4,
+      "Q": 5,
+      "K": 6,
+      "p": 7,
+      "n": 8,
+      "b": 9,
+      "r": 10,
+      "q": 11,
+      "k": 12
+    },
+    "unk_token": "."
+  }
+}
