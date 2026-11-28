@@ -146,6 +146,7 @@ def main() -> None:
     parser.add_argument("--pure-blue", action="store_true", help="v1.2-PureBlue: omit Green/MTP heads, HL-Gauss [-0.02, 1.02] sigma=0.55.")
     parser.add_argument("--v1-2-final", action="store_true", help="v1.2-Final: w_bc=0.35, w_mtp=0.10, HL-Gauss [-0.02, 1.02] sigma=0.75, promo head.")
     parser.add_argument("--v1-2-1", action="store_true", help="v1.2.1: v1.2-Final + sigmoid AuxLossFreeMoE + token-weighted load.")
+    parser.add_argument("--v1-2-2", action="store_true", help="v1.2.2: v1.2.1 + zero-mean centered MoE bias + sharp cp/400 labels.")
     parser.add_argument("--w-bc", type=float, default=0.2, help="Behavioral cloning (Green) loss weight.")
     parser.add_argument("--w-mtp", type=float, default=None, help="Fixed MTP loss weight (None = decay 0.3->0.1).")
     parser.add_argument("--ckpt-prefix", type=str, default=None, help="Checkpoint filename prefix.")
@@ -167,6 +168,20 @@ def main() -> None:
         )
         prefix = args.ckpt_prefix or "raypher_5M_pure_blue"
         w_bc, fixed_mtp = 0.0, 0.0
+    elif args.v1_2_2:
+        cfg = replace(
+            base_cfg,
+            use_green_head=True,
+            use_mtp=True,
+            use_promo_head=True,
+            hl_v_min=-0.02,
+            hl_v_max=1.02,
+            hl_sigma_ratio=0.75,
+            moe_use_sigmoid=True,
+        )
+        prefix = args.ckpt_prefix or "raypher_5M_v1_2_2"
+        w_bc = 0.35
+        fixed_mtp = 0.10
     elif args.v1_2_1:
         cfg = replace(
             base_cfg,

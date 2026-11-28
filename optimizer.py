@@ -114,6 +114,7 @@ class ScionHybridV3:
             deltas = [self.bias_lr * torch.sign(m.top_k / m.n_experts - ml) for m, ml in zip(self.moes, mean_loads)]
             torch._foreach_add_([m.expert_bias for m in self.moes], deltas)
             for m in self.moes:
+                m.expert_bias.sub_(m.expert_bias.mean())
                 m._load_sum.zero_()
                 m._token_count.zero_()
 

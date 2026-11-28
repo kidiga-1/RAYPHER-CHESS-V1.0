@@ -20,7 +20,7 @@ PROMO_TO_ID = {None: 0, chess.KNIGHT: 1, chess.BISHOP: 2, chess.ROOK: 3, chess.Q
 
 
 def _score_to_win_prob(score: chess.engine.PovScore, turn: chess.Color) -> float:
-    """Lichess Win% curve with [0.010, 0.990] non-mate clamp and forced mates outside."""
+    """Sharp cp/400 Win% curve in [0.010, 0.990] with forced mates outside."""
     rel = score.pov(turn)
     if rel.is_mate():
         m = rel.mate()
@@ -29,8 +29,8 @@ def _score_to_win_prob(score: chess.engine.PovScore, turn: chess.Color) -> float
         n = abs(m) if m is not None else 1
         return max(0.001, min(0.009, 0.001 * n))
     cp = rel.score(mate_score=10000) or 0
-    wp = 1.0 / (1.0 + math.exp(-0.00368208 * max(-10000, min(10000, cp))))
-    return min(0.990, max(0.010, wp))
+    cp = max(-10000, min(10000, cp))
+    return 0.010 + 0.980 / (1.0 + 10.0 ** (-cp / 400.0))
 
 
 def _score_to_cp_mate(score: chess.engine.PovScore, turn: chess.Color) -> tuple[int, int]:
