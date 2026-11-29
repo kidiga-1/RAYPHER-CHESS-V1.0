@@ -212,6 +212,105 @@ def select_move_0ply(
     return best_move, green_legal
 
 
+def select_move_1ply_critic(
+    model: nn.Module,
+    hl_gauss: HLGaussLoss,
+    tok: Tokenizer,
+    board: chess.Board,
+    device: torch.device,
+    top_m: int = 4,
+) -> tuple[chess.Move, bool]:
+    """0-ply proposal + batched 1-ply opponent-reply self-critic over Top-M candidates."""
+    legal = list(board.legal_moves)
+    enc = encode_fens_zero_loop(pl.DataFrame({"fen": [board.fen()]}), tok)
+    K = len(legal)
+    f_sq = np.array([[m.from_square for m in legal]], dtype=np.uint8)
+    t_sq = np.array([[m.to_square for m in legal]], dtype=np.uint8)
+    promo = np.array([[PROMO_TO_ID[m.promotion] for m in legal]], dtype=np.uint8)
+    mask = np.ones((1, K), dtype=np.bool_)
+
+    with torch.autocast("mps", dtype=torch.bfloat16):
+        _, win_probs, green_idx = rank_legal_moves_0ply(
+            model, hl_gauss,
+            torch.from_numpy(enc["board_ids"].copy()).to(device),
+            torch.from_numpy(enc["is_black"].copy()).to(device),
+            torch.from_numpy(enc["castling"].copy()).to(device),
+            torch.from_numpy(enc["ep_sq"].copy()).to(device),
+            torch.from_numpy(enc["halfmove"].copy()).to(device),
+            torch.from_numpy(f_sq).to(device),
+            torch.from_numpy(t_sq).to(device),
+            torch.from_numpy(promo).to(device),
+            torch.from_numpy(mask).to(device),
+        )
+    wp0 = win_probs[0].float().cpu().numpy()
+
+    green_legal = False
+    if green_idx is not None:
+        g = int(green_idx[0].item())
+        is_blk = board.turn == chess.BLACK
+        if g >= 4096:
+            rem = g - 4096
+            cf = 48 + rem // 12
+            df = (rem % 12) // 4 - 1
+            ct = 56 + ((cf & 7) + df)
+            gp = (rem % 4) + 1
+            gf, gt = (cf ^ 56 if is_blk else cf), (ct ^ 56 if is_blk else ct)
+            green_legal = any(m.from_square == gf and m.to_square == gt and PROMO_TO_ID[m.promotion] == gp for m in legal)
+        else:
+            gf, gt = (g // 64) ^ 56 if is_blk else (g // 64), (g % 64) ^ 56 if is_blk else (g % 64)
+            green_legal = any(m.from_square == gf and m.to_square == gt and m.promotion is None for m in legal)
+
+    cand_indices = np.argsort(-wp0)[:min(top_m, K)]
+    scores = np.full(len(cand_indices), -1.0, dtype=np.float32)
+    opp_fens, opp_legals, opp_slots = [], [], []
+    for ci, idx in enumerate(cand_indices):
+        mv = legal[int(idx)]
+        board.push(mv)
+        if board.is_checkmate():
+            board.pop()
+            return mv, green_legal
+        if board.is_stalemate() or board.is_insufficient_material() or board.is_repetition(3) or board.can_claim_threefold_repetition():
+            scores[ci] = 0.5
+        else:
+            opp_fens.append(board.fen())
+            opp_legals.append(list(board.legal_moves))
+            opp_slots.append(ci)
+        board.pop()
+
+    if opp_fens:
+        M = len(opp_fens)
+        max_k = max(len(ol) for ol in opp_legals)
+        enc_o = encode_fens_zero_loop(pl.DataFrame({"fen": opp_fens}), tok)
+        fo = np.zeros((M, max_k), dtype=np.uint8)
+        to = np.zeros((M, max_k), dtype=np.uint8)
+        po = np.zeros((M, max_k), dtype=np.uint8)
+        vmo = np.zeros((M, max_k), dtype=np.bool_)
+        for j, ol in enumerate(opp_legals):
+            kj = len(ol)
+            fo[j, :kj] = [m.from_square for m in ol]
+            to[j, :kj] = [m.to_square for m in ol]
+            po[j, :kj] = [PROMO_TO_ID[m.promotion] for m in ol]
+            vmo[j, :kj] = True
+        with torch.autocast("mps", dtype=torch.bfloat16):
+            _, opp_wp, _ = rank_legal_moves_0ply(
+                model, hl_gauss,
+                torch.from_numpy(enc_o["board_ids"].copy()).to(device),
+                torch.from_numpy(enc_o["is_black"].copy()).to(device),
+                torch.from_numpy(enc_o["castling"].copy()).to(device),
+                torch.from_numpy(enc_o["ep_sq"].copy()).to(device),
+                torch.from_numpy(enc_o["halfmove"].copy()).to(device),
+                torch.from_numpy(fo).to(device),
+                torch.from_numpy(to).to(device),
+                torch.from_numpy(po).to(device),
+                torch.from_numpy(vmo).to(device),
+            )
+        opp_wp_np = opp_wp.float().cpu().numpy()
+        for j, ci in enumerate(opp_slots):
+            scores[ci] = 1.0 - float(opp_wp_np[j, :len(opp_legals[j])].max())
+
+    return legal[int(cand_indices[int(np.argmax(scores))])], green_legal
+
+
 def _adjudicate(board: chess.Board, engine: chess.engine.SimpleEngine, model_is_white: bool) -> float:
     if board.is_game_over(claim_draw=True):
         res = board.result(claim_draw=True)
@@ -228,6 +327,7 @@ def _adjudicate(board: chess.Board, engine: chess.engine.SimpleEngine, model_is_
 def play_stockfish_match(
     model: nn.Module, hl_gauss: HLGaussLoss, tok: Tokenizer,
     stockfish_path: str, sf_elo: int, n_games: int, device: torch.device,
+    critic_top_m: int = 0,
 ) -> None:
     engine = chess.engine.SimpleEngine.popen_uci(stockfish_path)
     engine.configure({"UCI_LimitStrength": True, "UCI_Elo": sf_elo, "Threads": 1})
@@ -239,7 +339,11 @@ def play_stockfish_match(
             model_is_white = (g_idx % 2 == 0)
             while not board.is_game_over(claim_draw=True) and board.ply() < 120:
                 if (board.turn == chess.WHITE) == model_is_white:
-                    mv, g_ok = select_move_0ply(model, hl_gauss, tok, board, device)
+                    mv, g_ok = (
+                        select_move_1ply_critic(model, hl_gauss, tok, board, device, top_m=critic_top_m)
+                        if critic_top_m > 0
+                        else select_move_0ply(model, hl_gauss, tok, board, device)
+                    )
                     green_legal_cnt += int(g_ok)
                     green_total += 1
                     board.push(mv)
@@ -289,6 +393,7 @@ def main() -> None:
     parser.add_argument("--stockfish", type=str, default="/opt/homebrew/bin/stockfish")
     parser.add_argument("--sf-elo", type=int, default=1320)
     parser.add_argument("--games", type=int, default=20)
+    parser.add_argument("--critic-top-m", type=int, default=0, help="If >0, use 1-ply Top-M self-critic.")
     parser.add_argument("--skip-offline", action="store_true")
     args = parser.parse_args()
 
@@ -315,7 +420,7 @@ def main() -> None:
         if DEFAULT_TOKENIZER_PATH.exists()
         else build_rust_board_tokenizer(DEFAULT_TOKENIZER_PATH)
     )
-    play_stockfish_match(model, hl_gauss, tok, args.stockfish, args.sf_elo, args.games, device)
+    play_stockfish_match(model, hl_gauss, tok, args.stockfish, args.sf_elo, args.games, device, critic_top_m=args.critic_top_m)
 
     if args.vs_ckpt is not None:
         opp, opp_cfg = load_model_for_eval(args.vs_ckpt, args.tier, device)
