@@ -353,3 +353,7 @@ All positions were extracted from `25,000` unfiltered Lichess games (`1,446,398`
 - **Extended `5,000`-FEN U-Curve Sweep (`--extend-lambda --sweep-only`):**
   - Pure Fusion ($\alpha=0$) `SF Top-1%` peaked at $\lambda=0.10$ (`39.00%`, vs `38.02%` Pure Blue and `37.46%` Pure Green); `Mean Regret` bottomed at $\lambda=0.12$–$0.22$ (`0.03469–0.03479`, vs `0.03927` baseline).
   - **#1 Combined Optimum:** **`l = 0.12, a = 0.08`** (`SF Top-1 = 38.94%`, `Mean Regret = 0.03467`, `Sev Blund = 4.08%`).
+- **Additional `100`-Game Live Stockfish `1320` Verifications (Pure 0-Ply):**
+  - `v1.2.2` + `l=0.12, a=0.08`: **`+48 =6 -46` (`51.0%`, `1,327` Elo, `+7.4 pp` / `+52` Elo)** @ `105.0 ms/move`
+  - `v1.2.3-DAgger` + `l=0.08, a=0.05`: **`+49 =12 -39` (`55.0%`, `1,355` Elo, `+11.4 pp` / `+80` Elo)** @ `114.8 ms/move`
+  - *(Conclusion: **`l=0.08, a=0.05`** remains the best live 0-ply setting across both `v1.2.2` `56.0%` and `v1.2.3-DAgger` `55.0%`.)*
