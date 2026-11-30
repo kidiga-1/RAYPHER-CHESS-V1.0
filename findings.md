@@ -357,3 +357,28 @@ All positions were extracted from `25,000` unfiltered Lichess games (`1,446,398`
   - `v1.2.2` + `l=0.12, a=0.08`: **`+48 =6 -46` (`51.0%`, `1,327` Elo, `+7.4 pp` / `+52` Elo)** @ `105.0 ms/move`
   - `v1.2.3-DAgger` + `l=0.08, a=0.05`: **`+49 =12 -39` (`55.0%`, `1,355` Elo, `+11.4 pp` / `+80` Elo)** @ `114.8 ms/move`
   - *(Conclusion: **`l=0.08, a=0.05`** remains the best live 0-ply setting across both `v1.2.2` `56.0%` and `v1.2.3-DAgger` `55.0%`.)*
+
+
+---
+
+## 27. `100`-Game Oracle Autopsy (`autopsy_100_games.py`, `v1.2.2` + `l=0.08, a=0.05`, 0-Ply)
+
+- **Match Result vs. Stockfish `1320`:** **`+55 =12 -33` (`61.0%`, `~1,398` Elo)** *(200-game combined `Stage 3 (0.08, 0.05)` average: `+106 =22 -72`, `58.5%`, `~1,380` Elo)*.
+- **Terminations:** `Win (55): 38 checkmates, 17 adjudication` | `Draw (12): 9 3-fold, 1 stalemate, 2 adjudication` | `Loss (33): 28 checkmates, 5 adjudication`.
+- **Throw-Away Audit (`peak_cp >= +300`):** `17` `throwaway_loss` + `8` `throwaway_draw` (`25` total, costing **`+186` Elo** vs. `82.0%` / `~1,583` Elo); `15` `saved_game`s (`min_cp <= -300`).
+- **Failure Attribution (`41` Failures):**
+  - `A. Non-Scaling: Head Disagreement`: `4` (`9.8%`)
+  - `B. Non-Scaling: Top-Bin Saturation / Endgame Shuffle`: `6` (`14.6%`)
+  - `C. Borderline: 1-Ply Hang (Both Heads Blind)`: **`23` (`56.1%`)**
+  - `D. Scaling / 0-Ply Horizon: Deep Tactical Refutation`: `8` (`19.5%`)
+  - `E. Gradual Positional Outplay`: **`0` (`0.0%`)**
+
+---
+
+## 28. Bucket B Fix Ablation (`eval_stage3_bucket_b_fix.py`, 0-Ply)
+
+- **Phase 1 Replay (`autopsy_v122_stage3.jsonl`):** Fixed `G03` (`+9999`, `h2h4 → e7e8` `checkmate_priority`), `G46` (`+9999`, `h6g6 → h6f4` `checkmate_priority`), and `G12` (`+9995`, `e2g2 → e2c2` `draw_veto+mate_tiebreak`).
+- **Phase 2 Live `100`-Game Stockfish `1320` Match:**
+  - **`+53 =2 -45` (`54.0%`, `~1,348` Elo)** @ `108.1 ms/move` (`-4.5 pp` vs `58.5%` 200g avg).
+  - **Terminations:** `Win:checkmate=40`, `Win:adj=13`, `Draw:adj=2`, `Loss:checkmate=35`, `Loss:adj=10` (`0` repetitions/stalemates).
+- **Conclusion:** Keep **`checkmate_priority`** (pure free wins) + standard **`is_repetition(3)`** clamp; `is_repetition(2)` veto at `0.85` + `mate_tiebreak` pushed the 0-ply model out of safe draws into `1-Ply Hang` losses.
