@@ -281,3 +281,75 @@ All positions were extracted from `25,000` unfiltered Lichess games (`1,446,398`
    - Added raw `cand_cp` (`int16`) + `cand_mate` (`int8`), upgraded `K=16` sampling to `top-8 + 8 random`, added `(board_ids, is_black, castling, ep_sq)` deduplication in `build_stratified_mix.py`, and set `pv_a2 = -1` when `a1_pv[1].promotion is not None` (since `promo_head` only covers friendly Rank 7).
 4. **Verification Gates Passed:**
    - `v1.1` (`4096`) and `v1.2-Final` (`4192`) load and forward cleanly; `grad_accum=2` MoE `tok_cnt=896` resets to `0.0` with `bias=0.0030`; train vs. eval `loss_fn` diff `= 0.0`; synthetic promo `val_top1 = 100.0%`; `_score_to_win_prob` strictly monotonic across `Mate(-1) .. Mate(+1)`; opponent promo `pv_a2` maps to `-1` with `loss_a2=0.0000` and `finite=True`.
+
+
+---
+
+## 21. `v1.2.1` (`5.15M`, `454,880` FENs `labeled_stratified_v2`, `moe_use_sigmoid=True`)
+
+- **Dataset (`labeled_stratified_v2`, `454,880` FENs / `labeled_test_v2`, `50,000` FENs):** Lichess `[0.010, 0.990]` curve + `top-8 + 8` sampling, `0` NaNs, `0` internal duplicates, `0` train/test overlap.
+- **Epoch 3 Val (`50k` `labeled_test_v2`):** `val_win_mae = 0.0662` (vs `v1.2-Final` `0.0730`), `green_top1 = 32.36%`.
+- **MoE Load Balance (`32` batches `B=128`):** Starvation completely fixed (`min/max = 12.3%–36.9%`, `norm_ent = 0.9531–0.9937`). Observed `L0` common-mode bias drift (`mean = +1.435`) due to uncentered `torch.sign` updates.
+- **20-Game Paired 2-Ply Eval (`seed 42`):**
+  - **vs. `v1.2-Final`:** **`+5 =11 -4` (`52.5%`, `+17` Elo)** (`eval_harness.py` `startpos` had shown `+0 =10 -10` from repeating 1 lost line 10×).
+  - **vs. Stockfish `1320`:** `+2 =6 -12` (`25.0%`, `~1,129` Elo), `ACPL = 123.2 cp`, `Green Legality = 99.90%` (`1016/1017`).
+
+---
+
+## 22. `v1.2.2` (`5.15M`, Zero-Mean MoE Bias + Sharp `cp/400` Labels)
+
+- **Changes (`ca81a14`):** Centered `expert_bias` (`m.expert_bias.sub_(m.expert_bias.mean())`) in `optimizer.py`; remapped `v2` $\to$ `v2_sharp` via `0.010 + 0.980 / (1 + 10**(-cp / 400))` + mates in `[0.001, 0.009]` / `[0.991, 0.999]`, restoring `[0.00–0.05]` (`33.15%`) and `[0.95–1.00]` (`8.96%`) tails.
+- **Epoch 3 Val (`50k` `labeled_test_v2_sharp`):** `val_win_mae = 0.0682`, `green_top1 = 33.42%`, **`2k` SF Top-1 = `38.75%`** (vs `v1.2-Final` `35.80%`), `[0.95–1.00]` MAE **`0.0557`** (vs `0.0887`).
+- **MoE Health:** `bias_mean = +0.0000` on all `L0–L5` (`range [-0.046, +0.047]`), `norm_ent = 0.9505–0.9961`.
+- **Valid Probes:** Free Queen `e4d5=0.9796`, True Promo (`8/4P1k1/8/8/8/8/4K3/8 w - - 0 1`) `e7e8q=0.8985 #1`, True Smothered Mate (`6k1/5ppp/8/8/8/3n4/6PP/6RK b - - 0 1`) `d3f2#=0.9843 #1`.
+- **Match Results:**
+  - **Paired 20-game H2H vs. `v1.2-Final`:** **`+9 =7 -4` (`62.5%`, `+89` Elo)**, `100.00%` Green legality.
+  - **`180`-Game `eval_harness.py` vs. Stockfish `1320`:** **`+64 =29 -87` (`43.6%`, `~1,275` Elo)**, `99.4%–99.8%` Green legality.
+  - **7-Loss Paired Autopsy:** `5 / 7` fatal blunders were **`1-Ply Hang`s** (`4` in deep endgames after reaching `+352` to `+9999 cp`).
+
+---
+
+## 23. Inference-Time 1-Ply Top-4 Self-Critic (Zero Retraining)
+
+- **Mechanism (`eval_harness.py --critic-top-m 4`, `fd2558a`):** Batches the Top-4 0-ply candidate opponent replies into 1 `rank_legal_moves_0ply` critic pass (`1 - max_j win_prob(opp_reply_j)`), catching `1-Ply Hang`s at `~222–241 ms/move`.
+- **Results (`v1.2.2` + `--critic-top-m 4`):**
+  - **vs. Stockfish `1320` (`5` games):** **`+5 =0 -0` (`100.0%`)** at `241.1 ms/move`.
+  - **vs. Stockfish `1500` (`20` paired 2-ply games):** **`+5 =4 -11` (`35.0%`, `~1,392` Elo)** at `221.7 ms/move`.
+
+---
+
+## 24. `v1.2.3-DAgger` (True 0-Ply Blunder-Replay Fine-Tuning) & Combined Eval
+
+- **Setup:** Harvested `1,949` unique blunders (`>= 150 cp` drop, `0` test leaks) from `200` diverse `2`-ply games (`seed 123`), labeled at `nodes=5000`, mixed `20%` blunders + `80%` `labeled_stratified_v2_sharp` (`100k` FENs), and warm-started `v1.2.2` for `2` epochs (`lr_scion=3e-4, lr_adam=2e-4`).
+- **0-Ply Results (`raypher_5M_v1_2_3_dagger_best.pt`, `~115 ms/move`):**
+  - **`val_win_mae = 0.0650`** *(lowest yet)* | `ACPL = 104.5 cp` *(lowest yet)* | Thrown wins cut `12 → 5`.
+  - **Paired 20-game H2H vs. `v1.2.2`:** **`+6 =9 -5` (`52.5%`, `+17` Elo)**.
+  - **Paired 20-game vs. Stockfish `1320`:** `+7 =3 -10` (`42.5%`, `~1,267` Elo).
+  - **Option 1 (`v1.2.2` + Top-4 Critic) vs. Option 2 (`v1.2.3-DAgger` 0-ply):** `+14 =5 -1` (`82.5%`, `+269` Elo).
+- **Combined (`v1.2.3-DAgger` + `--critic-top-m 4`):**
+  - **vs. Stockfish `1320` (`20` games):** **`+15 =4 -1` (`85.0%`, `~1,621` Elo)**, `99.5%` Green legality.
+  - **vs. Stockfish `1500` (`20` games):** **`+5 =2 -13` (`30.0%`, `~1,353` Elo)**, `99.4%` Green legality.
+
+---
+
+## 25. Mechanistic Interpretability Audit (`chessformer_lens`-Style)
+
+- **Logit Lens (`L0–L5`, `BilinearPolicyHead`):** Smothered Mate (`d3f2#`) is already solved at **`L1`** (`#1` at `41%` Base / `50%` DAgger $\to$ `61%` / `69%` at `L5`); Free Queen (`e4d5`) and True Promo (`e7e8q`) crystallize at **`L5`**.
+- **GAB vs. $QK^T$ (`GAB_std / QK_std`):** Geometric GAB dominates `L1–L2` (`1.25–1.29×`), then semantic $QK^T$ takes over at `L5` (`0.80–0.81`).
+- **48-Head Ablation:** Identified specialized tactical circuits:
+  - **`L0.H3` (Early Relay):** Ablation drops `d3f2#` (`-0.817` / `-0.889`), Knight Fork (`-0.484` / `-0.490`), and Free Queen (`-0.731` in DAgger).
+  - **`L4.H7` $\to$ `L5.H7` (Terminal Tactical Evaluation):** Ablating `L5.H7` collapses `d3f2#` (`-0.953` / `-0.961`) and Free Queen (`-0.555` / `-0.538`).
+  - **`L0.H5` $\to$ `L1.H5` (Dedicated Promotion Circuit):** Ablating `L1.H5` drops `e7e8q` (`-0.251` / `-0.266`).
+
+---
+
+## 26. Stage 3 Pure 0-Ply Decoding Optimization (`eval_stage3_decoding.py` on `v1.2.2`)
+
+- **Formula (Strictly 0-Ply, Single Cached Forward Pass):** $S(a) = \mu(a) + \lambda \log P_{\text{green}}(a \mid s) - \alpha \cdot \sigma(a)$ over legal moves.
+- **Live `100`-Game Stockfish `1320` Matches (`eval_harness.py` Protocol):**
+  - `Fusion lam=0.050`: **`+45 =10 -45` (`50.0%`, `1,320` Elo, `+45` Elo)** @ `118.7 ms/move`
+  - `Risk(all) a=0.10`: **`+41 =22 -37` (`52.0%`, `1,334` Elo, `+59` Elo)** @ `109.7 ms/move`
+  - **`Comb l=0.080, a=0.05(all)`:** **`+51 =10 -39` (`56.0%`, `1,362` Elo, `+87` Elo)** @ **`107.3 ms/move`**
+- **Extended `5,000`-FEN U-Curve Sweep (`--extend-lambda --sweep-only`):**
+  - Pure Fusion ($\alpha=0$) `SF Top-1%` peaked at $\lambda=0.10$ (`39.00%`, vs `38.02%` Pure Blue and `37.46%` Pure Green); `Mean Regret` bottomed at $\lambda=0.12$–$0.22$ (`0.03469–0.03479`, vs `0.03927` baseline).
+  - **#1 Combined Optimum:** **`l = 0.12, a = 0.08`** (`SF Top-1 = 38.94%`, `Mean Regret = 0.03467`, `Sev Blund = 4.08%`).
