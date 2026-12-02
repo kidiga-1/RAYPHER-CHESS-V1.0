@@ -34,8 +34,12 @@ I built this to see how far architectural inductive biases, distributional value
 - **Sequential Multi-Token Prediction (`SequentialMTPBlock`):** During training, the ground-truth best move `pv_a1` is injected onto the `64` board tokens (`moved_from_emb`, `moved_to_emb`) and passed through one extra transformer block to predict the opponent's best reply `pv_a2`.
 
 ### Step 5: Composite Loss (`loss.py`)
-$$\mathcal{L} = \mathcal{L}_{\text{HL-Gauss}}(V_{\text{val}}, y_{\text{win}}) + 0.35\,\mathcal{L}_{\text{CE}}\big(P_{\text{pol}}, \text{softmax}(y_{\text{win}} / 0.15)\big) + 0.10\,\mathcal{L}_{\text{CE}}(P_{\text{MTP}}, a_2^*) + 10^{-3}\,\mathcal{L}_{z}$$
-$\mathcal{L}_{\text{HL-Gauss}}$ is a Gaussian-smoothed histogram KL loss (`128` bins, `sigma / bin_width = 0.75` [2]), $\mathcal{L}_{\text{CE}}(P_{\text{pol}}, \cdot)$ distills a soft Boltzmann MultiPV target ($\tau_{\text{sf}} = 0.15$), and $\mathcal{L}_z$ keeps router logits bounded.
+
+```math
+\mathcal{L} = \mathcal{L}_{\mathrm{HL\text{-}Gauss}}(V_{\mathrm{val}}, y_{\mathrm{win}}) + 0.35\,\mathcal{L}_{\mathrm{CE}}\!\left(P_{\mathrm{pol}}, \mathrm{softmax}(y_{\mathrm{win}} / 0.15)\right) + 0.10\,\mathcal{L}_{\mathrm{CE}}(P_{\mathrm{MTP}}, a_2^*) + 10^{-3}\,\mathcal{L}_z
+```
+
+Here, `L_HL-Gauss` is a Gaussian-smoothed histogram KL loss (`128` bins, `sigma / bin_width = 0.75` [2]), `L_CE(P_pol, ...)` distills a soft Boltzmann MultiPV target (`tau_sf = 0.15`), and `L_z` keeps router logits bounded.
 
 ### Step 6: Training Loop, Optimizer, and Schedule (`train.py`, `optimizer.py`)
 - **Complete Scion Optimizer (`ScionHybridV3` [10]):**
@@ -48,8 +52,12 @@ $\mathcal{L}_{\text{HL-Gauss}}$ is a Gaussian-smoothed histogram KL loss (`128` 
 
 ## 2. Strictly 0-Ply Inference and Decoding
 
-At inference time, one cached forward pass scores every legal move in parallel. Instead of taking `argmax` of the action-value mean $\mu(a)$ alone, the final decoder fuses expected win probability, policy log-probability, and value uncertainty:
-$$S(a) = \mu(a) + 0.08\,\log P_{\text{pol}}(a \mid s) - 0.05\,\sigma(a)$$
+At inference time, one cached forward pass scores every legal move in parallel. Instead of taking `argmax` of the action-value mean `mu(a)` alone, the final decoder fuses expected win probability, policy log-probability, and value uncertainty:
+
+```math
+S(a) = \mu(a) + 0.08\,\log P_{\mathrm{pol}}(a \mid s) - 0.05\,\sigma(a)
+```
+
 It also checks for immediate 0-ply checkmate (`checkmate_priority`) and applies a `-0.50` penalty to `3`-fold repetitions whenever a non-repeating legal move exists.
 
 | Model / Decoder | Search | Params | Train Data | vs. SF `1320` (W-D-L) | Score % | Est. Elo | Latency |
